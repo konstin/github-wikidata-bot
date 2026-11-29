@@ -85,9 +85,10 @@ def extract_version(string: str, name: str | None = None) -> tuple[str, str] | N
     elif number_of_unique_values(res) > 1:
         return None
 
-    # Detect version string
+    # Longer dotted versions can contain large components. Keep the digit
+    # limit for shorter strings to filter out date-like matches.
     gen = re.compile(
-        r"(\s|^)(\d{1,3}(\.\d{1,3})+[a-z]?"
+        r"(\s|^)((?:\d+(?:\.\d+){3,}|\d{1,3}(?:\.\d{1,3})+)[a-z]?"
         r"([._ -]?(alpha|beta|pre|rc|b|stable|preview|dev)[._-]?\d*|-\d+)?)(\s|$)",
         re.IGNORECASE,
     )
