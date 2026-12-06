@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 async def main():
     logger.info("Querying Projects")
     secrets = Secrets.load()
-    settings = Settings()
+    settings = Settings.load()
     async with AsyncClient(
         timeout=settings.http_timeout, headers={"User-Agent": settings.user_agent}
     ) as client:
@@ -30,7 +30,9 @@ async def main():
 
         async def query(url: str, wikidata_id: str) -> tuple[str, str, int]:
             async with semaphore:
-                response = await client.head(url, headers=github_client.auth_headers)
+                response = await client.head(
+                    url, headers=github_client.auth_headers_for_url(url)
+                )
             return url, wikidata_id, response.status_code
 
         tasks = [

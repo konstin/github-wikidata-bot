@@ -528,7 +528,7 @@ async def main():
     secrets = Secrets.load()
     if secrets.sentry_dsn:
         init_sentry(secrets.sentry_dsn, run_id, run_mode)
-    settings = Settings()
+    settings = Settings.load()
     summary = RunSummary()
     wall_start = time.perf_counter()
     cpu_start = time.process_time()

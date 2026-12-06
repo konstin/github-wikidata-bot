@@ -1,0 +1,2 @@
+# Use unauthenticated REST requests for these GitHub organizations.
+github-unauthenticated-orgs = []

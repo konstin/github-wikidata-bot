@@ -59,6 +59,43 @@ class SequentialTransport(httpx2.AsyncBaseTransport):
 
 
 @pytest.mark.anyio
+async def test_configured_github_org_uses_unauthenticated_rest(tmp_path):
+    config = tmp_path / "config.toml"
+    config.write_text('github-unauthenticated-orgs = ["PUBLIC-EXAMPLE"]\n')
+    settings = Settings.load(config)
+    public_repo = GitHubRepo("Public-Example", "project")
+    other_repo = GitHubRepo("other-example", "project")
+    transport = SequentialTransport(
+        [
+            ("https://api.github.com/graphql", _json_response({"data": {}})),
+            (public_repo.api_base(), _json_response({})),
+            (other_repo.api_base(), _json_response({})),
+        ]
+    )
+
+    async with AsyncClient(transport=transport) as client:
+        github_client = GitHubClient(
+            Secrets("test", "test", "test", "fake"), client, settings
+        )
+        assert (
+            await github_client.fetch_repository_summaries_graphql([public_repo]) == {}
+        )
+        await github_client.fetch_repository_summaries_graphql(
+            [public_repo, other_repo]
+        )
+        await github_client.fetch_json(public_repo.api_base())
+        await github_client.fetch_json(other_repo.api_base())
+
+    graphql, public_rest, other_rest = transport.requests
+    query = json.loads(graphql.content)["query"]
+    assert '"Public-Example"' not in query
+    assert '"other-example"' in query
+    assert graphql.headers["Authorization"] == "token fake"
+    assert "Authorization" not in public_rest.headers
+    assert other_rest.headers["Authorization"] == "token fake"
+
+
+@pytest.mark.anyio
 async def test_graphql_logs_invalid_json_response_and_propagates_error(caplog):
     body = b"<html>\n" + b"x" * 256 + b"outside-preview"
     response = httpx2.Response(

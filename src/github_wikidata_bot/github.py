@@ -168,6 +168,15 @@ class GitHubClient:
         self.client = client
         self.settings = settings
 
+    def auth_headers_for_url(self, url: str) -> dict[str, str]:
+        prefix = "https://api.github.com/repos/"
+        url = url.lower()
+        if url.startswith(prefix):
+            org = url[len(prefix) :].split("/", 1)[0]
+            if org in self.settings.github_unauthenticated_orgs:
+                return {}
+        return self.auth_headers
+
     @sentry_sdk.trace
     async def fetch_json(
         self,
@@ -200,7 +209,8 @@ class GitHubClient:
             try:
                 if query is None:
                     response = await self.client.get(
-                        url, headers={**self.auth_headers, **caching_headers}
+                        url,
+                        headers={**self.auth_headers_for_url(url), **caching_headers},
                     )
                 else:
                     response = await self.client.post(
@@ -273,7 +283,14 @@ class GitHubClient:
         self, repos: list[GitHubRepo]
     ) -> dict[GitHubRepo, RepositorySummary]:
         """Fetch repository metadata, release previews, and selective full tag lists."""
-        repos = list(dict.fromkeys(repos))
+        # GraphQL requires authentication, so query these organizations through REST only.
+        repos = list(
+            dict.fromkeys(
+                repo
+                for repo in repos
+                if repo.org.lower() not in self.settings.github_unauthenticated_orgs
+            )
+        )
         if not repos:
             return {}
         if len(repos) > 100:
