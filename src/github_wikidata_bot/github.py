@@ -169,8 +169,12 @@ class GitHubClient:
         self.settings = settings
 
     def auth_headers_for_url(self, url: str) -> dict[str, str]:
-        if url.lower().startswith("https://api.github.com/repos/astral-sh/"):
-            return {}
+        prefix = "https://api.github.com/repos/"
+        url = url.lower()
+        if url.startswith(prefix):
+            org = url[len(prefix) :].split("/", 1)[0]
+            if org in self.settings.github_unauthenticated_orgs:
+                return {}
         return self.auth_headers
 
     @sentry_sdk.trace
@@ -279,9 +283,13 @@ class GitHubClient:
         self, repos: list[GitHubRepo]
     ) -> dict[GitHubRepo, RepositorySummary]:
         """Fetch repository metadata, release previews, and selective full tag lists."""
-        # GraphQL requires authentication, so query astral-sh through REST only.
+        # GraphQL requires authentication, so query these organizations through REST only.
         repos = list(
-            dict.fromkeys(repo for repo in repos if repo.org.lower() != "astral-sh")
+            dict.fromkeys(
+                repo
+                for repo in repos
+                if repo.org.lower() not in self.settings.github_unauthenticated_orgs
+            )
         )
         if not repos:
             return {}

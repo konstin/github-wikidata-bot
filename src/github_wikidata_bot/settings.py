@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import tomllib
 from dataclasses import dataclass
 from functools import lru_cache
 from importlib.metadata import version
@@ -45,6 +46,7 @@ class Settings:
     max_tags = 300
     http_timeout = 60
     retries = 3
+    github_unauthenticated_orgs: frozenset[str] = frozenset()
 
     # Wikidata API settings
     edit_throttle = 1
@@ -57,6 +59,17 @@ class Settings:
     api_url: str = "https://www.wikidata.org/w/api.php"
     sparql_url: str = "https://query.wikidata.org/sparql"
     api_assert: str | None = "bot"
+
+    @classmethod
+    def load(cls, config_toml: Path = Path("config.toml")) -> Self:
+        try:
+            with config_toml.open("rb") as file:
+                orgs = tomllib.load(file).get("github-unauthenticated-orgs", [])
+        except FileNotFoundError:
+            return cls()
+        if not isinstance(orgs, list) or not all(isinstance(org, str) for org in orgs):
+            raise ValueError("github-unauthenticated-orgs must be an array of strings")
+        return cls(github_unauthenticated_orgs=frozenset(org.lower() for org in orgs))
 
 
 @lru_cache
