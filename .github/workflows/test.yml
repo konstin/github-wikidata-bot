@@ -2,6 +2,9 @@ name: Tests
 
 on: [ push, pull_request ]
 
+env:
+  UV_PREVIEW: "1"
+
 jobs:
   test:
     runs-on: ubuntu-latest

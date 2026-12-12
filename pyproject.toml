@@ -32,5 +32,6 @@ requires = ["uv_build >=0.13,<0.14"]
 build-backend = "uv_build"
 
 [tool.uv]
+preview-features = true
 exclude-newer = "3 days"
 no-build = true
