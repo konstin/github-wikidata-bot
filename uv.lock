@@ -1,6 +1,7 @@
 version = 1
 revision = 5
 requires-python = ">=3.15"
+requires-preview-features = ["lock-without-metadata"]
 
 [options]
 exclude-newer = "0001-01-01T00:00:00Z" # This has no effect and is included for backwards compatibility when using relative exclude-newer values.
@@ -63,23 +64,6 @@ dev = [
     { name = "ruff" },
     { name = "tqdm" },
     { name = "ty" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "httpx2", specifier = ">=2.16,<3" },
-    { name = "pydantic", specifier = ">=2.14,<3" },
-    { name = "sentry-sdk", specifier = ">=2.62,<3" },
-    { name = "yarl", specifier = ">=1.24.5,<2" },
-]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "anyio", specifier = ">=4.14.2,<5" },
-    { name = "pytest", specifier = ">=9.1.0,<10.0.0" },
-    { name = "ruff", specifier = ">=0.17,<0.18" },
-    { name = "tqdm", specifier = ">=4.66.4,<5" },
-    { name = "ty", specifier = ">=0.0.64,<0.1" },
 ]
 
 [[package]]
