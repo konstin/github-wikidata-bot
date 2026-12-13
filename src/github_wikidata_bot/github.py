@@ -216,6 +216,15 @@ class GitHubClient:
                     response = await self.client.post(
                         url, headers=self.auth_headers, json={"query": query}
                     )
+                    # We've seen repeated GraphQL decoding failures on queries that
+                    # succeeded on replay. GitHub can return HTTP 200 with no body,
+                    # so treat that specific failure as transient.
+                    if response.status_code == 200 and not response.content:
+                        raise RemoteProtocolError(
+                            "Empty GitHub GraphQL response (HTTP 200, request ID: "
+                            f"{response.headers.get('x-github-request-id')})",
+                            request=response.request,
+                        )
             except (NetworkError, RemoteProtocolError, TimeoutException) as err:
                 if attempt == self.settings.retries - 1:
                     raise
