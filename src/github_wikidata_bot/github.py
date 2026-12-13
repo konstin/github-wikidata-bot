@@ -216,6 +216,14 @@ class GitHubClient:
                     response = await self.client.post(
                         url, headers=self.auth_headers, json={"query": query}
                     )
+                    # GitHub sometimes returns an empty body with an otherwise
+                    # successful request.
+                    if response.status_code == 200 and not response.content:
+                        raise RemoteProtocolError(
+                            "Empty GitHub GraphQL response (HTTP 200, request ID: "
+                            f"{response.headers.get('x-github-request-id')})",
+                            request=response.request,
+                        )
             except (NetworkError, RemoteProtocolError, TimeoutException) as err:
                 if attempt == self.settings.retries - 1:
                     raise
