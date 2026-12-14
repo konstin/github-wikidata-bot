@@ -55,6 +55,6 @@ You can find detailed statistics on [wmflabs][wmflabs].
 [uv]: https://docs.astral.sh/uv/
 [github-token]: https://help.github.com/articles/creating-a-personal-access-token-for-the-command-line/
 [repo-property]: https://www.wikidata.org/wiki/Property:P1324
-[no-repo-query]: https://github.com/konstin/github-wikidata-bot/blob/main/src/free_software_without_repository.rq
+[no-repo-query]: https://github.com/konstin/github-wikidata-bot/blob/main/src/sparql/free_software_without_repository.rq
 [wmflabs]: https://xtools.wmflabs.org/ec/wikidata/Github-wiki-bot
 [logs]: https://gist.github.com/konstin/9b90ae895ad9a270102415474a56e613
