@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import datetime
 import json
 import logging
+import time
 from collections import defaultdict
+from email.utils import parsedate_to_datetime
 
 import httpx2
 import sentry_sdk
@@ -23,23 +26,44 @@ async def cached_sparql_query(
     cache_path = cache_root().joinpath(f"{query_name}.json")
     if use_cache and cache_path.exists():
         return json.loads(cache_path.read_text())
+    response = await run_sparql_query(query_name, wikidata, settings)
+    cache_root().mkdir(parents=True, exist_ok=True)
+    cache_path.write_text(json.dumps(response))
+    return response
+
+
+async def run_sparql_query(
+    query_name: str, wikidata: WikidataClient, settings: Settings
+) -> list[dict[str, str]]:
     query_text = sparql_dir().joinpath(f"{query_name}.rq").read_text()
     for attempt in range(settings.retries):
         try:
-            response = await wikidata.sparql_query(query_text)
+            return await wikidata.sparql_query(query_text)
         except (ServerError, httpx2.TransportError) as e:
             if attempt < settings.retries - 1:
                 sleep = 2**attempt * 10
+                if isinstance(e, ServerError) and e.retry_after:
+                    sleep = _retry_after_seconds(e.retry_after, sleep)
                 logger.warning(
-                    f"SPARQL query {query_name} failed (attempt {attempt + 1}/{settings.retries}), retrying after {sleep}s: {e}"
+                    f"SPARQL query {query_name} failed (attempt {attempt + 1}/{settings.retries}), retrying after {sleep}s: {str(e) or type(e).__name__}"
                 )
                 await asyncio.sleep(sleep)
                 continue
             raise
-        cache_root().mkdir(parents=True, exist_ok=True)
-        cache_path.write_text(json.dumps(response))
-        return response
     raise ValueError("retries can't be 0")
+
+
+def _retry_after_seconds(value: str, fallback: int) -> float:
+    """Retry-After can specify either a delay in seconds or an HTTP date."""
+    try:
+        if value.isdecimal():
+            return int(value)
+        when = parsedate_to_datetime(value)
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=datetime.UTC)
+        return max(0, when.timestamp() - time.time())
+    except ValueError:
+        return fallback
 
 
 async def cached_projects_query(

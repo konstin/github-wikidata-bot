@@ -15,7 +15,8 @@ from typing import Any, ClassVar, Self
 import sentry_sdk
 from httpx2 import AsyncClient, NetworkError, RemoteProtocolError, TimeoutException
 
-from github_wikidata_bot.settings import Secrets, Settings, sparql_dir
+from github_wikidata_bot.settings import Secrets, Settings
+lazy from github_wikidata_bot.sparql import run_sparql_query
 
 logger = logging.getLogger(__name__)
 
@@ -91,7 +92,10 @@ class ServerError(WikidataError):
     status_code: int
     operation: str
 
-    def __init__(self, status_code: int, operation: str) -> None:
+    def __init__(
+        self, status_code: int, operation: str, retry_after: str | None = None
+    ) -> None:
+        self.retry_after = retry_after
         self.status_code = status_code
         self.operation = operation
         super().__init__(f"{operation} failed with HTTP {status_code}")
@@ -469,9 +473,7 @@ class WikidataClient:
             self.secrets.username, self.secrets.bot_name, self.secrets.password
         )
 
-        response = await self.sparql_query(
-            sparql_dir().joinpath("free_licenses.rq").read_text()
-        )
+        response = await run_sparql_query("free_licenses", self, settings)
         self.licenses = {row["spdx"]: row["license"][31:] for row in response}
 
         logger.info("Fetching allow and deny lists")
@@ -743,7 +745,9 @@ class WikidataClient:
             timeout=120,
         )
         if resp.status_code == 429 or 500 <= resp.status_code < 600:
-            raise ServerError(resp.status_code, "SPARQL query")
+            raise ServerError(
+                resp.status_code, "SPARQL query", resp.headers.get("Retry-After")
+            )
         resp.raise_for_status()
 
         data = resp.json()
