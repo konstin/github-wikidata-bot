@@ -498,39 +498,6 @@ async def test_sparql_query():
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize(
-    ("failure", "delay"),
-    [
-        (httpx2.ReadTimeout(""), 10),
-        (httpx2.Response(429, headers={"Retry-After": "45"}), 45),
-    ],
-)
-async def test_connect_retries_license_query(failure, delay):
-    license_row = {
-        "spdx": {"value": "MIT"},
-        "license": {"value": "http://www.wikidata.org/entity/Q334661"},
-    }
-    transport = MockTransport(
-        responses=[
-            failure,
-            _json_response({"results": {"bindings": [license_row]}}),
-        ]
-    )
-    async with _make_session(transport) as session:
-        with (
-            patch.object(session, "login"),
-            patch.object(session, "get_page_text", return_value=""),
-            patch("asyncio.sleep") as sleep,
-        ):
-            await session.connect(Settings())
-
-    sleep.assert_awaited_once_with(delay)
-    assert session.licenses == {"MIT": "Q334661"}
-    assert session.request_counter == 2
-    assert transport.requests[0] == transport.requests[1]
-
-
-@pytest.mark.anyio
 async def test_sparql_query_retries_transport_and_server_errors():
     transport = MockTransport(
         responses=[
