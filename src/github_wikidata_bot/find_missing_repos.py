@@ -25,7 +25,7 @@ async def main():
         wikidata = WikidataClient(client, secrets, settings)
         await wikidata.connect(settings)
         github_client = GitHubClient(secrets, client, settings)
-        projects = await cached_projects_query(False, wikidata, settings, None)
+        projects = await cached_projects_query(False, wikidata, None)
         semaphore = Semaphore(50)
 
         async def query(url: str, wikidata_id: str) -> tuple[str, str, int]:

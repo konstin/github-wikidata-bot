@@ -24,13 +24,12 @@ def safe_sample[T](population: list[T], size: int) -> list[T]:
 async def debug_version_handling(
     github: GitHubClient,
     wikidata: WikidataClient,
-    settings: Settings,
     threshold: int = 50,
     size: int = 20,
     no_sampling: bool = False,
 ):
     logger.setLevel(40)
-    projects = await cached_projects_query(False, wikidata, settings, None)
+    projects = await cached_projects_query(False, wikidata, None)
     if not no_sampling:
         projects = safe_sample(projects, threshold)
     for project in projects:
@@ -73,7 +72,7 @@ async def main():
         wikidata = WikidataClient(client, secrets, settings)
         await wikidata.connect(settings)
         await debug_version_handling(
-            github, wikidata, settings, args.threshold, args.maxsize, args.no_sampling
+            github, wikidata, args.threshold, args.maxsize, args.no_sampling
         )
 
 

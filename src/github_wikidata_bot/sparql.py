@@ -1,57 +1,40 @@
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 from collections import defaultdict
 
-import httpx2
 import sentry_sdk
 
 from github_wikidata_bot.project import WikidataProject
-from github_wikidata_bot.settings import Settings, cache_root, sparql_dir
-from github_wikidata_bot.wikidata_api import ServerError, WikidataClient
+from github_wikidata_bot.settings import cache_root, sparql_dir
+from github_wikidata_bot.wikidata_api import WikidataClient
 
 logger = logging.getLogger(__name__)
 
 
 @sentry_sdk.trace
 async def cached_sparql_query(
-    query_name: str, use_cache: bool, wikidata: WikidataClient, settings: Settings
+    query_name: str, use_cache: bool, wikidata: WikidataClient
 ) -> list[dict[str, str]]:
     """Run a SPARQL query against wikidata, reading from a local cache if requested."""
     cache_path = cache_root().joinpath(f"{query_name}.json")
     if use_cache and cache_path.exists():
         return json.loads(cache_path.read_text())
     query_text = sparql_dir().joinpath(f"{query_name}.rq").read_text()
-    for attempt in range(settings.retries):
-        try:
-            response = await wikidata.sparql_query(query_text)
-        except (ServerError, httpx2.TransportError) as e:
-            if attempt < settings.retries - 1:
-                sleep = 2**attempt * 10
-                logger.warning(
-                    f"SPARQL query {query_name} failed (attempt {attempt + 1}/{settings.retries}), retrying after {sleep}s: {e}"
-                )
-                await asyncio.sleep(sleep)
-                continue
-            raise
-        cache_root().mkdir(parents=True, exist_ok=True)
-        cache_path.write_text(json.dumps(response))
-        return response
-    raise ValueError("retries can't be 0")
+    response = await wikidata.sparql_query(query_text)
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    cache_path.write_text(json.dumps(response))
+    return response
 
 
 async def cached_projects_query(
     use_cache: bool,
     wikidata: WikidataClient,
-    settings: Settings,
     project_filter: str | None,
 ) -> list[WikidataProject]:
     """Run a SPARQL query against wikidata, reading from a local cache if requested."""
-    response = await cached_sparql_query(
-        "free_software_items", use_cache, wikidata, settings
-    )
+    response = await cached_sparql_query("free_software_items", use_cache, wikidata)
     logger.info(f"SPARQL query found {len(response)} projects")
 
     invalid_repo = 0
@@ -106,13 +89,11 @@ async def cached_projects_query(
 
 @sentry_sdk.trace
 async def query_best_versions(
-    use_cache: bool, wikidata: WikidataClient, settings: Settings
+    use_cache: bool, wikidata: WikidataClient
 ) -> dict[str, list[str]]:
     """Query for all software projects and their best version(s) on wikidata."""
     logger.info("Querying wikidata for project versions")
-    response = await cached_sparql_query(
-        "free_software_versions", use_cache, wikidata, settings
-    )
+    response = await cached_sparql_query("free_software_versions", use_cache, wikidata)
 
     best_versions = defaultdict(list)
     for entry in response:

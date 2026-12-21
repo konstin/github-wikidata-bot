@@ -6,14 +6,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx2
 import pytest
 
-from github_wikidata_bot.settings import Settings
 from github_wikidata_bot.sparql import cached_projects_query, cached_sparql_query
 from github_wikidata_bot.wikidata_api import parse_filter_list
 
 
 @pytest.mark.anyio
-async def test_cached_sparql_query_retries_transport_errors(monkeypatch, tmp_path):
-    """Transient network failures are retried before falling back to the caller."""
+async def test_cached_sparql_query(monkeypatch, tmp_path):
+    """Only the client retries failures, and only successful results are cached."""
     query_dir = tmp_path / "sparql"
     query_dir.mkdir()
     query_dir.joinpath("test_query.rq").write_text("SELECT ?project WHERE {}")
@@ -21,22 +20,20 @@ async def test_cached_sparql_query_retries_transport_errors(monkeypatch, tmp_pat
 
     monkeypatch.setattr("github_wikidata_bot.sparql.sparql_dir", lambda: query_dir)
     monkeypatch.setattr("github_wikidata_bot.sparql.cache_root", lambda: cache_dir)
-    sleep = AsyncMock()
-    monkeypatch.setattr("github_wikidata_bot.sparql.asyncio.sleep", sleep)
 
     expected_response = [{"project": "http://www.wikidata.org/entity/Q42"}]
     wikidata = MagicMock()
     wikidata.sparql_query = AsyncMock(
         side_effect=[httpx2.ReadTimeout("timed out"), expected_response]
     )
-    settings = Settings()
-    settings.retries = 2
+    with pytest.raises(httpx2.ReadTimeout):
+        await cached_sparql_query("test_query", False, wikidata)
+    assert not cache_dir.joinpath("test_query.json").exists()
 
-    response = await cached_sparql_query("test_query", False, wikidata, settings)
-
+    response = await cached_sparql_query("test_query", True, wikidata)
     assert response == expected_response
+    assert await cached_sparql_query("test_query", True, wikidata) == response
     assert wikidata.sparql_query.await_count == 2
-    sleep.assert_awaited_once_with(10)
     assert json.loads(cache_dir.joinpath("test_query.json").read_text()) == response
 
 
@@ -70,7 +67,6 @@ async def test_denylist_excludes_project():
 
     wikidata = MagicMock()
     wikidata.denylist = parse_filter_list(exceptions_page)
-    settings = Settings()
 
     with patch(
         "github_wikidata_bot.sparql.cached_sparql_query",
@@ -78,7 +74,7 @@ async def test_denylist_excludes_project():
         return_value=sparql_response,
     ):
         projects = await cached_projects_query(
-            use_cache=False, wikidata=wikidata, settings=settings, project_filter=None
+            use_cache=False, wikidata=wikidata, project_filter=None
         )
 
     assert [project.q_value for project in projects] == ["Q99999"]

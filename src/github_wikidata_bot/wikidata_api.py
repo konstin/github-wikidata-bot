@@ -10,10 +10,17 @@ import random
 import re
 import time
 from dataclasses import dataclass, field
+from email.utils import parsedate_to_datetime
 from typing import Any, ClassVar, Self
 
 import sentry_sdk
-from httpx2 import AsyncClient, NetworkError, RemoteProtocolError, TimeoutException
+from httpx2 import (
+    AsyncClient,
+    NetworkError,
+    RemoteProtocolError,
+    TimeoutException,
+    TransportError,
+)
 
 from github_wikidata_bot.settings import Secrets, Settings, sparql_dir
 
@@ -735,22 +742,51 @@ class WikidataClient:
     @sentry_sdk.trace
     async def sparql_query(self, query: str) -> list[dict[str, str]]:
         """Execute a SPARQL query against Wikidata."""
-        self.request_counter += 1
-        resp = await self.client.get(
-            self.sparql_url,
-            params={"query": query},
-            headers={"Accept": "application/sparql-results+json"},
-            timeout=120,
-        )
-        if resp.status_code == 429 or 500 <= resp.status_code < 600:
-            raise ServerError(resp.status_code, "SPARQL query")
-        resp.raise_for_status()
+        for attempt in range(self.retries):
+            self.request_counter += 1
+            wait = 10 * 2**attempt
+            try:
+                resp = await self.client.get(
+                    self.sparql_url,
+                    params={"query": query},
+                    headers={"Accept": "application/sparql-results+json"},
+                    timeout=120,
+                )
+                if resp.status_code == 429 or 500 <= resp.status_code < 600:
+                    wait = _retry_after_seconds(resp.headers.get("Retry-After"), wait)
+                    raise ServerError(resp.status_code, "SPARQL query")
+            except (ServerError, TransportError) as err:
+                if attempt == self.retries - 1:
+                    raise
+                logger.warning(
+                    f"SPARQL query failed (attempt {attempt + 1}/{self.retries}), "
+                    f"retrying after {wait}s: {str(err) or type(err).__name__}"
+                )
+                await asyncio.sleep(wait)
+                continue
 
-        data = resp.json()
-        return [
-            {var: val["value"] for var, val in binding.items()}
-            for binding in data["results"]["bindings"]
-        ]
+            resp.raise_for_status()
+            data = resp.json()
+            return [
+                {var: val["value"] for var, val in binding.items()}
+                for binding in data["results"]["bindings"]
+            ]
+        raise ValueError("retries can't be 0")
+
+
+def _retry_after_seconds(value: str | None, fallback: int) -> float:
+    """Retry-After can specify either a delay in seconds or an HTTP date."""
+    if value is None:
+        return fallback
+    try:
+        if value.isdecimal():
+            return int(value)
+        when = parsedate_to_datetime(value)
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=datetime.UTC)
+        return max(0, when.timestamp() - time.time())
+    except ValueError:
+        return fallback
 
 
 def parse_filter_list(text: str) -> list[str]:
