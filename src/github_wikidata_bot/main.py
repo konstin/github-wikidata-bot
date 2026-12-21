@@ -460,11 +460,13 @@ async def run(
 ) -> None:
     logger.info("Querying Projects")
     with trace_stage("Query projects (SPARQL)"):
-        projects = await cached_projects_query(cache_sparql, wikidata, project_filter)
+        projects = await cached_projects_query(
+            cache_sparql, wikidata, settings, project_filter
+        )
     logger.info(f"Found {len(projects)} projects")
     logger.info("Querying versions")
     with trace_stage("Query versions (SPARQL)"):
-        best_versions = await query_best_versions(cache_sparql, wikidata)
+        best_versions = await query_best_versions(cache_sparql, wikidata, settings)
     logger.info("Processing projects")
 
     projects_by_repo: dict[GitHubRepo, list[WikidataProject]] = {}

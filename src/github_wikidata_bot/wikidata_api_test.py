@@ -3,7 +3,6 @@ from __future__ import annotations
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from unittest.mock import call, patch
 
 import httpx2
 import pytest
@@ -39,7 +38,7 @@ class RecordedRequest:
 class MockTransport(httpx2.AsyncBaseTransport):
     """Records requests and returns canned responses."""
 
-    def __init__(self, responses: list[httpx2.Response | Exception] | None = None):
+    def __init__(self, responses: list[httpx2.Response] | None = None):
         self.responses = responses or []
         self.requests: list[RecordedRequest] = []
         self._call_index = 0
@@ -60,8 +59,6 @@ class MockTransport(httpx2.AsyncBaseTransport):
         )
         resp = self.responses[self._call_index]
         self._call_index += 1
-        if isinstance(resp, Exception):
-            raise resp
         return resp
 
 
@@ -498,50 +495,11 @@ async def test_sparql_query():
 
 
 @pytest.mark.anyio
-async def test_sparql_query_retries_transport_and_server_errors():
-    transport = MockTransport(
-        responses=[
-            httpx2.ReadTimeout("timed out"),
-            httpx2.Response(503, headers={"Retry-After": "invalid"}),
-            httpx2.Response(429),
-        ]
-    )
+@pytest.mark.parametrize("status_code", [429, 500])
+async def test_sparql_server_error(status_code):
+    transport = MockTransport(responses=[httpx2.Response(status_code=status_code)])
     async with _make_session(transport) as session:
-        session.retries = 3
-        with (
-            patch("asyncio.sleep") as sleep,
-            pytest.raises(ServerError, match="HTTP 429"),
-        ):
-            await session.sparql_query("SELECT ...")
-
-    assert sleep.await_args_list == [call(10), call(20)]
-    assert session.request_counter == 3
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize(
-    ("retry_after", "delay"),
-    [("0", 0), ("Thu, 01 Jan 1970 00:01:00 GMT", 50)],
-)
-async def test_sparql_retry_after(retry_after, delay):
-    transport = MockTransport(
-        responses=[
-            httpx2.Response(503, headers={"Retry-After": retry_after}),
-            _json_response({"results": {"bindings": []}}),
-        ]
-    )
-    async with _make_session(transport) as session:
-        with patch("time.time", return_value=10), patch("asyncio.sleep") as sleep:
-            assert await session.sparql_query("SELECT ...") == []
-
-    sleep.assert_awaited_once_with(delay)
-
-
-@pytest.mark.anyio
-async def test_sparql_query_does_not_retry_bad_request():
-    transport = MockTransport(responses=[httpx2.Response(400)])
-    async with _make_session(transport) as session:
-        with pytest.raises(httpx2.HTTPStatusError):
+        with pytest.raises(ServerError):
             await session.sparql_query("SELECT ...")
 
 

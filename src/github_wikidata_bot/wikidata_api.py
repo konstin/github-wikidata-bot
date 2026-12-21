@@ -10,19 +10,13 @@ import random
 import re
 import time
 from dataclasses import dataclass, field
-from email.utils import parsedate_to_datetime
 from typing import Any, ClassVar, Self
 
 import sentry_sdk
-from httpx2 import (
-    AsyncClient,
-    NetworkError,
-    RemoteProtocolError,
-    TimeoutException,
-    TransportError,
-)
+from httpx2 import AsyncClient, NetworkError, RemoteProtocolError, TimeoutException
 
-from github_wikidata_bot.settings import Secrets, Settings, sparql_dir
+from github_wikidata_bot.settings import Secrets, Settings
+lazy from github_wikidata_bot.sparql import run_sparql_query
 
 logger = logging.getLogger(__name__)
 
@@ -98,7 +92,10 @@ class ServerError(WikidataError):
     status_code: int
     operation: str
 
-    def __init__(self, status_code: int, operation: str) -> None:
+    def __init__(
+        self, status_code: int, operation: str, retry_after: str | None = None
+    ) -> None:
+        self.retry_after = retry_after
         self.status_code = status_code
         self.operation = operation
         super().__init__(f"{operation} failed with HTTP {status_code}")
@@ -476,9 +473,7 @@ class WikidataClient:
             self.secrets.username, self.secrets.bot_name, self.secrets.password
         )
 
-        response = await self.sparql_query(
-            sparql_dir().joinpath("free_licenses.rq").read_text()
-        )
+        response = await run_sparql_query("free_licenses", self, settings)
         self.licenses = {row["spdx"]: row["license"][31:] for row in response}
 
         logger.info("Fetching allow and deny lists")
@@ -742,51 +737,24 @@ class WikidataClient:
     @sentry_sdk.trace
     async def sparql_query(self, query: str) -> list[dict[str, str]]:
         """Execute a SPARQL query against Wikidata."""
-        for attempt in range(self.retries):
-            self.request_counter += 1
-            wait = 10 * 2**attempt
-            try:
-                resp = await self.client.get(
-                    self.sparql_url,
-                    params={"query": query},
-                    headers={"Accept": "application/sparql-results+json"},
-                    timeout=120,
-                )
-                if resp.status_code == 429 or 500 <= resp.status_code < 600:
-                    wait = _retry_after_seconds(resp.headers.get("Retry-After"), wait)
-                    raise ServerError(resp.status_code, "SPARQL query")
-            except (ServerError, TransportError) as err:
-                if attempt == self.retries - 1:
-                    raise
-                logger.warning(
-                    f"SPARQL query failed (attempt {attempt + 1}/{self.retries}), "
-                    f"retrying after {wait}s: {str(err) or type(err).__name__}"
-                )
-                await asyncio.sleep(wait)
-                continue
+        self.request_counter += 1
+        resp = await self.client.get(
+            self.sparql_url,
+            params={"query": query},
+            headers={"Accept": "application/sparql-results+json"},
+            timeout=120,
+        )
+        if resp.status_code == 429 or 500 <= resp.status_code < 600:
+            raise ServerError(
+                resp.status_code, "SPARQL query", resp.headers.get("Retry-After")
+            )
+        resp.raise_for_status()
 
-            resp.raise_for_status()
-            data = resp.json()
-            return [
-                {var: val["value"] for var, val in binding.items()}
-                for binding in data["results"]["bindings"]
-            ]
-        raise ValueError("retries can't be 0")
-
-
-def _retry_after_seconds(value: str | None, fallback: int) -> float:
-    """Retry-After can specify either a delay in seconds or an HTTP date."""
-    if value is None:
-        return fallback
-    try:
-        if value.isdecimal():
-            return int(value)
-        when = parsedate_to_datetime(value)
-        if when.tzinfo is None:
-            when = when.replace(tzinfo=datetime.UTC)
-        return max(0, when.timestamp() - time.time())
-    except ValueError:
-        return fallback
+        data = resp.json()
+        return [
+            {var: val["value"] for var, val in binding.items()}
+            for binding in data["results"]["bindings"]
+        ]
 
 
 def parse_filter_list(text: str) -> list[str]:
