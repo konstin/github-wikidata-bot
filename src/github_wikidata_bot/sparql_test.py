@@ -82,3 +82,31 @@ async def test_denylist_excludes_project():
         )
 
     assert [project.q_value for project in projects] == ["Q99999"]
+
+
+@pytest.mark.anyio
+async def test_filter_multiple_github_repos():
+    # Rows are sorted by label. Items with the same label can be interleaved.
+    response = [
+        {
+            "project": f"http://www.wikidata.org/entity/{qid}",
+            "projectLabel": "Project",
+            "repo": f"https://github.com/org/{name}",
+        }
+        for qid, name in [
+            ("Q1", "a"),
+            ("Q1", "b"),
+            ("Q2", "c.git"),
+            ("Q3", "d"),
+            ("Q2", "c"),
+            ("Q3", "e"),
+            ("Q3", "f"),
+            ("Q4", "a"),
+        ]
+    ]
+    wikidata = MagicMock()
+    wikidata.denylist = set()
+    with patch("github_wikidata_bot.sparql.cached_sparql_query", return_value=response):
+        projects = await cached_projects_query(False, wikidata, Settings(), None)
+
+    assert [project.q_value for project in projects] == ["Q2", "Q4"]
