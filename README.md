@@ -47,6 +47,10 @@ uv run ruff format && uv run ruff check && uv run ty check && uv run pytest
 
 - Does the entity already have a VCS repository set? Use [this query][no-repo-query]
   to determine entities without a repository.
+- Does the entity list several distinct GitHub repositories? The bot skips these
+  items to avoid mixing releases. A mirror on another host is fine. You can
+  [list items with multiple repository URLs](src/sparql/free_software_items_with_multiple_repos.rq)
+  for manual review.
 
 ## Statistics
 

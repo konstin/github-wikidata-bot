@@ -3,6 +3,7 @@ from __future__ import annotations
 import enum
 import logging
 import textwrap
+from collections import defaultdict
 
 import sentry_sdk
 from httpx2 import AsyncClient
@@ -44,10 +45,23 @@ class Property(enum.Enum):
     version_type = "P548"
 
 
+def github_repositories(item: Item) -> dict[GitHubRepo, list[Claim]]:
+    """Group active GitHub statements by repository, ignoring other hosts."""
+    repos: dict[GitHubRepo, list[Claim]] = defaultdict(list)
+    for claim in item.claims.get(Property.source_code_repository.value, []):
+        if claim.rank == "deprecated" or not isinstance(claim.value, str):
+            continue
+        try:
+            repo = GitHubRepo.from_url(claim.value)
+        except ValueError:
+            continue
+        repos[repo].append(claim)
+    return repos
+
+
 async def normalize_repo_url(
-    item: Item,
+    url_claim: Claim,
     url_normalized: str,
-    url_raw: str,
     q_value: str,
     wikidata: WikidataClient,
     maxlag: MaxLagStats,
@@ -56,34 +70,10 @@ async def normalize_repo_url(
 
     Note: This apparently only works with a bot account
     """
-    if url_raw == url_normalized:
+    if url_claim.value == url_normalized:
         return
 
-    logger.info(f"Normalizing {url_raw} to {url_normalized}")
-
-    source_p = Property.source_code_repository.value
-    urls = item.claims[source_p]
-    if source_p in item.claims and len(urls) == 2:
-        if urls[0].value == url_normalized and urls[1].value == url_raw:
-            logger.info("The old and the new url are already set, removing the old")
-            await wikidata.remove_claim(urls[1], maxlag, wikidata.edit_summary)
-            return
-        if urls[0].value == url_raw and urls[1].value == url_normalized:
-            logger.info("The old and the new url are already set, removing the old")
-            await wikidata.remove_claim(urls[0], maxlag, wikidata.edit_summary)
-            return
-
-    if source_p in item.claims and len(urls) > 1:
-        logger.info(f"Multiple source code repositories for {q_value} not supported")
-        return
-
-    url_claim = urls[0]
-    if url_claim.value != url_raw:
-        logger.error(
-            f"The url on the object ({urls[0].value}) doesn't match "
-            f"the url from the sparql query ({url_raw}) for {q_value}"
-        )
-        return
+    logger.info(f"Normalizing {url_claim.value} to {url_normalized}")
 
     # See https://www.wikidata.org/wiki/User_talk:Konstin#Github-wiki-bot_is_replacing_source_code_repository_qualifiers_with_obsolete_qualifier
     # Update value and add git as vcs and github as web ui
@@ -94,7 +84,7 @@ async def normalize_repo_url(
     if Property.web_interface_software.value not in url_claim.qualifiers:
         github = ItemValue("Q364")
         url_claim.add_qualifier(Property.web_interface_software.value, github)
-    await wikidata.save_claims(item.id, [url_claim], maxlag, wikidata.edit_summary)
+    await wikidata.save_claims(q_value, [url_claim], maxlag, wikidata.edit_summary)
 
 
 async def set_website(project: Project, client: AsyncClient) -> Claim | None:
@@ -149,30 +139,9 @@ async def update_website_and_license(
     project: Project,
     item: Item,
     wikidata: WikidataClient,
-    settings: Settings,
     maxlag: MaxLagStats,
 ):
-    urls = item.claims.get(Property.source_code_repository.value, [])
-    if len(urls) == 1:
-        assert isinstance(urls[0].value, str)
-        url_raw = urls[0].value
-        # Update the github repo if it was renamed.
-        repo = project.canonical_repo or GitHubRepo.from_url(url_raw)
-        is_rename = (
-            project.canonical_repo is not None
-            and str(project.canonical_repo) != url_raw
-        )
-        if is_rename or settings.normalize_repo_url:
-            await normalize_repo_url(
-                item,
-                str(repo),
-                url_raw,
-                project.wikidata.q_value,
-                wikidata,
-                maxlag,
-            )
-    else:
-        repo = project.canonical_repo or project.wikidata.repo
+    repo = project.canonical_repo or project.wikidata.repo
 
     # TODO: Stop breaking client isolation to fetch redirects
     resolved_website = await set_website(project, wikidata.client)
@@ -214,7 +183,19 @@ async def update_wikidata(
     """Update wikidata entry with data from GitHub"""
     item = await wikidata.get_entity(project.wikidata.q_value)
 
-    await update_website_and_license(project, item, wikidata, settings, maxlag)
+    # The SPARQL results may be cached. Recheck the item before making edits.
+    repos = github_repositories(item)
+    if len(repos) != 1 or project.wikidata.repo not in repos:
+        logger.info(f"No unambiguous matching GitHub repository for {item.id}")
+        return SkipReason.INVALID_PROJECT
+
+    # Duplicate statements can have different qualifiers and references.
+    urls = repos[project.wikidata.repo]
+    if len(urls) == 1 and (settings.normalize_repo_url or project.canonical_repo):
+        repo = project.canonical_repo or project.wikidata.repo
+        await normalize_repo_url(urls[0], str(repo), item.id, wikidata, maxlag)
+
+    await update_website_and_license(project, item, wikidata, maxlag)
 
     # Add all stable releases
     stable_releases = project.stable_release

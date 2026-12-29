@@ -83,7 +83,7 @@ async def cached_projects_query(
     blacklist = 0
     inconsistent = 0
     duplicates = 0
-    projects = []
+    by_item: dict[str, list[WikidataProject]] = defaultdict(list)
     for project in response:
         try:
             project = WikidataProject.from_sparql(project)
@@ -104,19 +104,18 @@ async def cached_projects_query(
             blacklist += 1
             continue
 
-        if len(projects) > 1 and projects[-1].q_value == project.q_value:
-            if projects[-1].repo != project.repo:
-                logger.debug(
-                    f"Repo mismatch: {project.label} {projects[-1].q_value_url} {project.repo}"
-                )
-                # TODO: Handle >2 repo entries
-                projects.pop(-1)
-                inconsistent += 2
-                continue
+        by_item[project.q_value].append(project)
 
-            duplicates += 1
+    # Rows are ordered by label, not item. Check all repositories for each item
+    # before selecting one, even when a label is shared by several items.
+    projects = []
+    for rows in by_item.values():
+        project = rows[0]
+        if any(row.repo != project.repo for row in rows):
+            logger.debug(f"Multiple GitHub repositories for {project.q_value_url}")
+            inconsistent += len(rows)
             continue
-
+        duplicates += len(rows) - 1
         projects.append(project)
 
     logger.info(
